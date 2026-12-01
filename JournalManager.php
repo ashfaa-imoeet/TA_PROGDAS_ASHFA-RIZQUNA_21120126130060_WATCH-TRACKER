@@ -3,8 +3,8 @@ require_once 'MediaItem.php';
 
 class JournalManager {
     private array $catalog = [];
-    private int $maxStackSize = 5;
-    private int $maxQueueSize = 6;
+    private int $maxStackSize = 8;
+    private int $maxQueueSize = 10;
 
     public function __construct() {
         $this->initCatalog();
@@ -73,11 +73,32 @@ class JournalManager {
                     'password' => '12345',
                     'fav_genres' => ['Cozy Fantasy', 'Slice of Life'],
                     'logs' => [
-                        ['id' => 'm1', 'title' => 'Whisper of the Heart', 'type' => 'Film', 'genre' => 'Cozy Fantasy', 'rating' => 5.0, 'note' => 'Hangat dan bikin semangat berkarya lagi.'],
-                        ['id' => 'b1', 'title' => 'Before the Coffee Gets Cold', 'type' => 'Buku', 'genre' => 'Cozy Fantasy', 'rating' => 4.5, 'note' => 'Pas banget dibaca sambil minum teh hangat.']
+                        [
+                            'id' => 'log_1',
+                            'title' => 'Whisper of the Heart',
+                            'type' => 'Film',
+                            'genre' => 'Cozy Fantasy',
+                            'progress' => 'Selesai (111 mnt)',
+                            'rating' => 5.0,
+                            'note' => 'Hangat dan bikin semangat berkarya lagi.'
+                        ],
+                        [
+                            'id' => 'log_2',
+                            'title' => 'Before the Coffee Gets Cold',
+                            'type' => 'Buku',
+                            'genre' => 'Cozy Fantasy',
+                            'progress' => 'Hlm. 145',
+                            'rating' => 4.5,
+                            'note' => 'Pas banget dibaca sambil minum teh hangat.'
+                        ]
                     ],
-                    'undo_stack' => ['Mencatat: Before the Coffee Gets Cold'],
-                    'up_next_queue' => ['Kiki’s Delivery Service', 'Days at the Morisaki Bookshop']
+                    'undo_stack' => [
+                        ['id' => 'act_1', 'text' => 'Mencatat: Before the Coffee Gets Cold']
+                    ],
+                    'up_next_queue' => [
+                        ['id' => 'q_1', 'title' => 'Kiki’s Delivery Service', 'progress' => 'Eps. 1 / Siap mulai'],
+                        ['id' => 'q_2', 'title' => 'Days at the Morisaki Bookshop', 'progress' => 'Hlm. 25']
+                    ]
                 ]
             ];
         }
@@ -94,6 +115,20 @@ class JournalManager {
             }
         }
         return null;
+    }
+
+    private function pushActivity(string $username, string $text): void {
+        $stack = &$_SESSION['users'][$username]['undo_stack'];
+        if (!is_array($stack)) {
+            $stack = [];
+        }
+        $stack[] = [
+            'id' => 'act_' . uniqid(),
+            'text' => $text
+        ];
+        if (count($stack) > $this->maxStackSize) {
+            array_shift($stack);
+        }
     }
 
     public function loginOrRegister(string $username, string $password, array $selectedGenres = []): string {
@@ -115,87 +150,152 @@ class JournalManager {
                 'fav_genres' => !empty($selectedGenres) ? $selectedGenres : ['Cozy Fantasy', 'Romance'],
                 'logs' => [],
                 'undo_stack' => [],
-                'up_next_queue' => ['Whisper of the Heart']
+                'up_next_queue' => [
+                    ['id' => 'q_' . uniqid(), 'title' => 'Whisper of the Heart', 'progress' => 'Siap mulai']
+                ]
             ];
             $_SESSION['current_user'] = $user;
             return "SUCCESS";
         }
     }
 
-    public function logEntry(string $username, string $itemId, float $rating, string $note): string {
+    public function logEntry(string $username, string $itemId, string $progress, float $rating, string $note): string {
         $item = $this->findItemById($itemId);
         if (!$item) return "Judul tidak ditemukan!";
 
+        $cleanProgress = trim($progress) !== '' ? trim($progress) : 'Selesai';
         $entry = [
-            'id' => $item->getId(),
+            'id' => 'log_' . uniqid(),
             'title' => $item->getTitle(),
             'type' => $item->getType(),
             'genre' => $item->getGenre(),
+            'progress' => $cleanProgress,
             'rating' => $rating,
             'note' => trim($note) !== '' ? trim($note) : 'Belum ada catatan khusus, cuma lagi menikmati suasananya ✨'
         ];
 
         $_SESSION['users'][$username]['logs'][] = $entry;
-
-        $stack = &$_SESSION['users'][$username]['undo_stack'];
-        if (!is_array($stack)) {
-            $stack = [];
-        }
-        if (count($stack) >= $this->maxStackSize) {
-            array_shift($stack);
-        }
-        array_push($stack, "Mencatat: " . $item->getTitle());
+        $this->pushActivity($username, "Mencatat: {$item->getTitle()} ({$cleanProgress})");
 
         return "Berhasil menyimpan '{$item->getTitle()}' ke catatanmu!";
     }
 
-    public function logCustomEntry(string $username, string $customTitle, string $type, string $genre, float $rating, string $note): string {
+    public function logCustomEntry(string $username, string $customTitle, string $type, string $genre, string $progress, float $rating, string $note): string {
         $cleanTitle = trim($customTitle);
         if ($cleanTitle === '') {
-            return "Ketik dulu judul film atau bukunya ya!";
+            return "Ketik dulu judul film, buku, atau series-nya ya!";
         }
 
         $allowedTypes = ['Film', 'Buku', 'Series & Drakor'];
         $cleanType = in_array($type, $allowedTypes, true) ? $type : 'Film';
         $cleanGenre = trim($genre) !== '' ? trim($genre) : 'Slice of Life';
+        $cleanProgress = trim($progress) !== '' ? trim($progress) : 'Selesai';
 
         $entry = [
-            'id' => 'custom_' . uniqid(),
+            'id' => 'log_' . uniqid(),
             'title' => $cleanTitle,
             'type' => $cleanType,
             'genre' => $cleanGenre,
+            'progress' => $cleanProgress,
             'rating' => $rating,
             'note' => trim($note) !== '' ? trim($note) : 'Belum ada catatan khusus, cuma lagi menikmati suasananya ✨'
         ];
 
         $_SESSION['users'][$username]['logs'][] = $entry;
-
-        $stack = &$_SESSION['users'][$username]['undo_stack'];
-        if (!is_array($stack)) {
-            $stack = [];
-        }
-        if (count($stack) >= $this->maxStackSize) {
-            array_shift($stack);
-        }
-        array_push($stack, "Mencatat: " . $cleanTitle);
+        $this->pushActivity($username, "Mencatat: {$cleanTitle} ({$cleanProgress})");
 
         return "Berhasil menyimpan '{$cleanTitle}' ke catatanmu!";
     }
 
-    public function undoLastLog(string $username): string {
-        $stack = &$_SESSION['users'][$username]['undo_stack'];
+    // Mengedit catatan yang sudah ada (bisa dilakukan kapan saja setelah dicatat/dilaksanakan)
+    public function updateLogEntry(string $username, string $logId, string $title, string $type, string $genre, string $progress, float $rating, string $note): string {
         $logs = &$_SESSION['users'][$username]['logs'];
-
-        if (!is_array($stack) || !is_array($logs) || empty($stack) || empty($logs)) {
-            return "Belum ada catatan terakhir yang bisa dibatalkan.";
+        if (!is_array($logs)) {
+            return "Catatan tidak ditemukan.";
         }
 
-        array_pop($stack);
-        $removedLog = array_pop($logs);
-        return "Catatan '{$removedLog['title']}' yang paling baru sudah dibatalkan.";
+        $cleanTitle = trim($title);
+        if ($cleanTitle === '') {
+            return "Judul tidak boleh kosong saat mengedit.";
+        }
+
+        $cleanProgress = trim($progress) !== '' ? trim($progress) : 'Selesai';
+        foreach ($logs as &$log) {
+            if (($log['id'] ?? '') === $logId) {
+                $log['title'] = $cleanTitle;
+                $log['type'] = $type;
+                $log['genre'] = $genre;
+                $log['progress'] = $cleanProgress;
+                $log['rating'] = $rating;
+                $log['note'] = trim($note) !== '' ? trim($note) : 'Belum ada catatan khusus, cuma lagi menikmati suasananya ✨';
+                $this->pushActivity($username, "Mengedit: {$cleanTitle} ({$cleanProgress})");
+                return "Catatan '{$cleanTitle}' berhasil diperbarui!";
+            }
+        }
+        unset($log);
+
+        return "Catatan yang ingin diedit tidak ditemukan.";
     }
 
-    public function addToUpNext(string $username, string $title): string {
+    // Menghapus catatan selesai sesuai ID yang dipilih saja
+    public function deleteSelectedLogs(string $username, array $selectedIds): string {
+        $logs = &$_SESSION['users'][$username]['logs'];
+        if (!is_array($logs) || empty($logs)) {
+            return "Belum ada catatan yang bisa dihapus.";
+        }
+        if (empty($selectedIds)) {
+            return "Pilih dulu minimal satu catatan yang ingin dihapus!";
+        }
+
+        $deletedTitles = [];
+        $remaining = [];
+        foreach ($logs as $log) {
+            $id = $log['id'] ?? '';
+            if (in_array($id, $selectedIds, true)) {
+                $deletedTitles[] = $log['title'] ?? 'Catatan';
+            } else {
+                $remaining[] = $log;
+            }
+        }
+
+        if (empty($deletedTitles)) {
+            return "Catatan yang dipilih tidak ditemukan.";
+        }
+
+        $logs = array_values($remaining);
+        $this->pushActivity($username, "Menghapus pilihan: " . implode(', ', $deletedTitles));
+        return "Berhasil menghapus catatan pilihan: " . implode(', ', $deletedTitles) . ".";
+    }
+
+    // Menghapus item riwayat aktivitas sesuai ID yang dipilih saja
+    public function deleteSelectedActivities(string $username, array $selectedIds): string {
+        $stack = &$_SESSION['users'][$username]['undo_stack'];
+        if (!is_array($stack) || empty($stack)) {
+            return "Belum ada riwayat aktivitas yang bisa dihapus.";
+        }
+        if (empty($selectedIds)) {
+            return "Pilih dulu item riwayat yang ingin dihapus!";
+        }
+
+        $remaining = [];
+        $deletedCount = 0;
+        foreach ($stack as $act) {
+            $id = $act['id'] ?? '';
+            if (in_array($id, $selectedIds, true)) {
+                $deletedCount++;
+            } else {
+                $remaining[] = $act;
+            }
+        }
+
+        $stack = array_values($remaining);
+        return $deletedCount > 0
+            ? "{$deletedCount} riwayat aktivitas pilihan berhasil dihapus."
+            : "Item riwayat yang dipilih tidak ditemukan.";
+    }
+
+    // Menambahkan judul ke Daftar Nanti (tanpa langsung menghapus saat dipakai)
+    public function addToUpNext(string $username, string $title, string $progress = 'Belum dimulai'): string {
         $queue = &$_SESSION['users'][$username]['up_next_queue'];
         if (!is_array($queue)) {
             $queue = [];
@@ -203,20 +303,74 @@ class JournalManager {
         if (count($queue) >= $this->maxQueueSize) {
             return "Daftar Nanti sudah penuh (maksimal {$this->maxQueueSize} judul).";
         }
-        if (in_array($title, $queue, true)) {
-            return "'{$title}' sudah ada di Daftar Nanti.";
+        $cleanTitle = trim($title);
+        if ($cleanTitle === '') {
+            return "Judul tidak boleh kosong.";
         }
-        array_push($queue, $title);
-        return "'{$title}' ditambahkan ke Daftar Nanti!";
+        foreach ($queue as $item) {
+            if (($item['title'] ?? '') === $cleanTitle) {
+                return "'{$cleanTitle}' sudah ada di Daftar Nanti.";
+            }
+        }
+
+        $cleanProgress = trim($progress) !== '' ? trim($progress) : 'Belum dimulai';
+        $queue[] = [
+            'id' => 'q_' . uniqid(),
+            'title' => $cleanTitle,
+            'progress' => $cleanProgress
+        ];
+        $this->pushActivity($username, "Menyimpan ke Daftar Nanti: {$cleanTitle}");
+        return "'{$cleanTitle}' ditambahkan ke Daftar Nanti!";
     }
 
-    public function startNextUp(string $username): string {
+    // Mengedit progres halaman/episode pada item di Daftar Nanti
+    public function updateQueueProgress(string $username, string $queueId, string $progress): string {
+        $queue = &$_SESSION['users'][$username]['up_next_queue'];
+        if (!is_array($queue)) {
+            return "Daftar Nanti kosong.";
+        }
+        $cleanProgress = trim($progress) !== '' ? trim($progress) : 'Belum dimulai';
+
+        foreach ($queue as &$item) {
+            if (($item['id'] ?? '') === $queueId) {
+                $item['progress'] = $cleanProgress;
+                $this->pushActivity($username, "Update progres '{$item['title']}': {$cleanProgress}");
+                return "Progres '{$item['title']}' diubah menjadi '{$cleanProgress}'.";
+            }
+        }
+        unset($item);
+
+        return "Judul di Daftar Nanti tidak ditemukan.";
+    }
+
+    // Menghapus item di Daftar Nanti yang dipilih saja
+    public function deleteSelectedQueue(string $username, array $selectedIds): string {
         $queue = &$_SESSION['users'][$username]['up_next_queue'];
         if (!is_array($queue) || empty($queue)) {
-            return "Daftar Nanti masih kosong. Yuk tambahkan dari rekomendasi!";
+            return "Daftar Nanti masih kosong.";
         }
-        $nextItem = array_shift($queue);
-        return "Waktunya mulai '{$nextItem}' (diambil dari antrean paling awal)!";
+        if (empty($selectedIds)) {
+            return "Pilih dulu judul di Daftar Nanti yang ingin dihapus!";
+        }
+
+        $deletedTitles = [];
+        $remaining = [];
+        foreach ($queue as $item) {
+            $id = $item['id'] ?? '';
+            if (in_array($id, $selectedIds, true)) {
+                $deletedTitles[] = $item['title'] ?? 'Judul';
+            } else {
+                $remaining[] = $item;
+            }
+        }
+
+        if (empty($deletedTitles)) {
+            return "Judul yang dipilih tidak ditemukan di Daftar Nanti.";
+        }
+
+        $queue = array_values($remaining);
+        $this->pushActivity($username, "Menghapus dari Daftar Nanti: " . implode(', ', $deletedTitles));
+        return "Berhasil menghapus pilihan dari Daftar Nanti: " . implode(', ', $deletedTitles) . ".";
     }
 
     public function getRecommendations(string $username, string $filter = 'recommended', bool $shuffle = false): array {
@@ -286,15 +440,17 @@ function renderStars(float $rating): string {
 function getMascotDialogue(string $mood): array {
     switch ($mood) {
         case 'logged':
-            return ['face' => '(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', 'text' => "Asik! Cerita tadi sudah kusimpan rapi di buku catatanmu."];
-        case 'undo':
-            return ['face' => '(・_・;)ゞ', 'text' => "Siap, catatan paling terakhirmu sudah kutarik kembali."];
+            return ['face' => '(ﾉ◕ヮ◕)ﾉ*:･ﾟ✧', 'text' => "Asik! Cerita dan progresnya sudah kusimpan rapi di buku catatanmu."];
+        case 'edited':
+            return ['face' => '(｡•̀ᴗ-)✧', 'text' => "Catatanmu sudah kuperbarui! Bisa diedit lagi kapan aja kalau progresnya nambah."];
+        case 'deleted':
+            return ['face' => '(・_・;)ゞ', 'text' => "Item yang kamu pilih saja yang kuhapus, yang lain tetap aman ya."];
         case 'queue':
-            return ['face' => '(｡•̀ᴗ-)✧', 'text' => "Sudah kumasukkan ke Daftar Nanti. Santai saja, dinikmati pelan-pelan ya!"];
+            return ['face' => '(｡•̀ᴗ-)✧', 'text' => "Sudah diatur di Daftar Nanti tanpa langsung kuhapus. Santai saja!"];
         case 'shuffled':
             return ['face' => '٩(ˊᗜˋ*)و', 'text' => "Tadaa! Ini pilihan rekomendasi baru yang barusan kuacak buatmu."];
         default:
-            return ['face' => '(づ｡◕‿‿◕｡)づ', 'text' => "Halo Daydreamer! Mau nonton film atau baca buku apa hari ini?"];
+            return ['face' => '(づ｡◕‿‿◕｡)づ', 'text' => "Halo Daydreamer! Mau catat halaman, episode, atau cerita apa hari ini?"];
     }
 }
 ?>

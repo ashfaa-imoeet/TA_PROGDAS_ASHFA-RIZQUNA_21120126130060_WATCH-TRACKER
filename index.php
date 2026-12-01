@@ -6,6 +6,7 @@ $manager = new JournalManager();
 $toast = "";
 $mascotMood = "welcome";
 $shuffleRecs = false;
+$editLogId = $_GET['edit_log'] ?? '';
 
 if (isset($_GET['action']) && $_GET['action'] === 'logout') {
     unset($_SESSION['current_user']);
@@ -31,6 +32,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
         if ($formAction === 'log_media') {
             $selectedId = $_POST['item_id'] ?? '';
             $customTitle = trim($_POST['custom_title'] ?? '');
+            $progress = $_POST['progress'] ?? 'Selesai';
 
             if ($customTitle !== '') {
                 $toast = $manager->logCustomEntry(
@@ -38,6 +40,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                     $customTitle,
                     $_POST['custom_type'] ?? 'Film',
                     $_POST['custom_genre'] ?? 'Slice of Life',
+                    $progress,
                     (float) ($_POST['rating'] ?? 5.0),
                     $_POST['note'] ?? ''
                 );
@@ -45,20 +48,47 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
                 $toast = $manager->logEntry(
                     $user,
                     $selectedId,
+                    $progress,
                     (float) ($_POST['rating'] ?? 5.0),
                     $_POST['note'] ?? ''
                 );
             }
             $mascotMood = "logged";
-        } elseif ($formAction === 'undo_last') {
-            $toast = $manager->undoLastLog($user);
-            $mascotMood = "undo";
+        } elseif ($formAction === 'update_log') {
+            $toast = $manager->updateLogEntry(
+                $user,
+                $_POST['log_id'] ?? '',
+                $_POST['edit_title'] ?? '',
+                $_POST['edit_type'] ?? 'Film',
+                $_POST['edit_genre'] ?? 'Slice of Life',
+                $_POST['edit_progress'] ?? 'Selesai',
+                (float) ($_POST['edit_rating'] ?? 5.0),
+                $_POST['edit_note'] ?? ''
+            );
+            $mascotMood = "edited";
+        } elseif ($formAction === 'delete_selected_logs') {
+            $toast = $manager->deleteSelectedLogs($user, $_POST['selected_logs'] ?? []);
+            $mascotMood = "deleted";
+        } elseif ($formAction === 'delete_selected_activities') {
+            $toast = $manager->deleteSelectedActivities($user, $_POST['selected_activities'] ?? []);
+            $mascotMood = "deleted";
         } elseif ($formAction === 'add_up_next') {
-            $toast = $manager->addToUpNext($user, $_POST['queue_title'] ?? '');
+            $toast = $manager->addToUpNext(
+                $user,
+                $_POST['queue_title'] ?? '',
+                $_POST['queue_progress'] ?? 'Belum dimulai'
+            );
             $mascotMood = "queue";
-        } elseif ($formAction === 'start_next') {
-            $toast = $manager->startNextUp($user);
-            $mascotMood = "queue";
+        } elseif ($formAction === 'update_queue_progress') {
+            $toast = $manager->updateQueueProgress(
+                $user,
+                $_POST['queue_id'] ?? '',
+                $_POST['progress_value'] ?? 'Belum dimulai'
+            );
+            $mascotMood = "edited";
+        } elseif ($formAction === 'delete_selected_queue') {
+            $toast = $manager->deleteSelectedQueue($user, $_POST['selected_queue'] ?? []);
+            $mascotMood = "deleted";
         } elseif ($formAction === 'shuffle_recs') {
             $shuffleRecs = true;
             $mascotMood = "shuffled";
@@ -75,7 +105,7 @@ $recFilter = $_GET['tab'] ?? 'recommended';
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Daydreamer ☁️ Jurnal Film & Buku Santai</title>
+    <title>Daydreamer ☁️ Jurnal Film, Buku & Series</title>
     <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -169,10 +199,10 @@ $recFilter = $_GET['tab'] ?? 'recommended';
         </div>
 
         <div class="main-grid">
-            <!-- KOLOM KIRI: CATAT CERITA + RIWAYAT & DAFTAR NANTI -->
+            <!-- KOLOM KIRI -->
             <div>
                 <div class="card">
-                    <h2>✍️ Catat Film atau Buku</h2>
+                    <h2>✍️ Catat Film, Buku, atau Series</h2>
                     <form method="POST">
                         <input type="hidden" name="form_action" value="log_media">
 
@@ -208,6 +238,9 @@ $recFilter = $_GET['tab'] ?? 'recommended';
                             </div>
                         </div>
 
+                        <label>Sampai Halaman / Episode Berapa</label>
+                        <input type="text" name="progress" placeholder="Misal: Hlm. 85, Eps. 6, atau Tamat">
+
                         <label>Penilaianmu (1 - 5 Bintang)</label>
                         <select name="rating">
                             <option value="5.0">★★★★★ (5.0 - Favorit banget)</option>
@@ -218,66 +251,95 @@ $recFilter = $_GET['tab'] ?? 'recommended';
                         </select>
 
                         <label>Catatan Singkat</label>
-                        <textarea name="note" rows="2" placeholder="Ceritakan kesanmu setelah menonton atau membaca..."></textarea>
+                        <textarea name="note" rows="2" placeholder="Ceritakan kesanmu atau bagian favoritmu..."></textarea>
 
                         <button type="submit" class="btn btn-primary">Simpan ke Catatan 🌷</button>
                     </form>
                 </div>
 
-                <!-- Riwayat Aktivitas Terakhir (Stack) -->
+                <!-- Riwayat Aktivitas (Hapus sesuai yang dipilih) -->
                 <div class="card">
-                    <h2>🥞 Riwayat Aktivitas Terakhir</h2>
+                    <h2>🥞 Riwayat Aktivitas</h2>
                     <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px;">
-                        Aksi terbaru berada di paling atas. Salah catat? Tinggal batalkan saja.
+                        Centang item tertentu jika ingin menghapusnya secara manual.
                     </p>
-                    <div class="ds-box">
-                        <?php if (empty($stack)): ?>
-                            <small style="color: var(--text-muted);">Belum ada aktivitas terakhir.</small>
-                        <?php else: ?>
-                            <?php for ($i = count($stack) - 1; $i >= 0; $i--): ?>
-                                <div class="ds-item">
-                                    <span><?= htmlspecialchars($stack[$i]) ?></span>
-                                    <?php if ($i === count($stack) - 1): ?>
-                                        <strong style="color: var(--accent-rose); font-size: 0.75rem;">TERBARU</strong>
-                                    <?php endif; ?>
-                                </div>
-                            <?php endfor; ?>
-                        <?php endif; ?>
-                    </div>
                     <form method="POST">
-                        <input type="hidden" name="form_action" value="undo_last">
-                        <button type="submit" class="btn btn-rose" style="width:100%;">↩️ Batalkan Catatan Terakhir</button>
+                        <input type="hidden" name="form_action" value="delete_selected_activities">
+                        <div class="ds-box">
+                            <?php if (empty($stack)): ?>
+                                <small style="color: var(--text-muted);">Belum ada riwayat aktivitas.</small>
+                            <?php else: ?>
+                                <?php for ($i = count($stack) - 1; $i >= 0; $i--): ?>
+                                    <?php
+                                        $actItem = is_array($stack[$i]) ? $stack[$i] : ['id' => 'act_' . $i, 'text' => (string) $stack[$i]];
+                                    ?>
+                                    <label class="ds-item" style="cursor:pointer; align-items:center; gap:8px;">
+                                        <span style="display:flex; align-items:center; gap:8px;">
+                                            <input type="checkbox" name="selected_activities[]" value="<?= htmlspecialchars($actItem['id']) ?>" style="width:auto; margin:0;">
+                                            <span><?= htmlspecialchars($actItem['text']) ?></span>
+                                        </span>
+                                    </label>
+                                <?php endfor; ?>
+                            <?php endif; ?>
+                        </div>
+                        <button type="submit" class="btn btn-rose" style="width:100%;">🗑️ Hapus Riwayat yang Dipilih</button>
                     </form>
                 </div>
 
-                <!-- Daftar Tonton & Baca Nanti (Queue) -->
+                <!-- Daftar Tonton, Baca & Series Nanti (Bisa update halaman/episode & hapus yang dipilih) -->
                 <div class="card">
-                    <h2>🎟️ Daftar Tonton & Baca Nanti</h2>
+                    <h2>🎟️ Daftar Tonton, Baca & Series Nanti</h2>
                     <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px;">
-                        Disusun berurutan sesuai yang paling dulu kamu simpan.
+                        Judul tidak langsung terhapus. Kamu bisa perbarui sampai halaman/episode berapa atau pilih item untuk dihapus.
                     </p>
-                    <div class="ds-box">
-                        <?php if (empty($queue)): ?>
-                            <small style="color: var(--text-muted);">Daftar Nanti masih kosong. Simpan judul dari rekomendasi di samping →</small>
-                        <?php else: ?>
-                            <small><strong>Urutan antrean:</strong></small>
-                            <div class="queue-row">
-                                <?php foreach ($queue as $idx => $qTitle): ?>
-                                    <span class="queue-pill">
-                                        <?= ($idx === 0 ? '▶ Paling awal: ' : ($idx + 1) . '. ') . htmlspecialchars($qTitle) ?>
-                                    </span>
-                                <?php endforeach; ?>
-                            </div>
-                        <?php endif; ?>
-                    </div>
                     <form method="POST">
-                        <input type="hidden" name="form_action" value="start_next">
-                        <button type="submit" class="btn btn-soft" style="width:100%;">✨ Mulai Judul Paling Awal</button>
+                        <input type="hidden" name="form_action" value="delete_selected_queue">
+                        <div class="ds-box">
+                            <?php if (empty($queue)): ?>
+                                <small style="color: var(--text-muted);">Daftar Nanti masih kosong. Simpan judul dari rekomendasi di samping →</small>
+                            <?php else: ?>
+                                <?php foreach ($queue as $idx => $qItem): ?>
+                                    <?php
+                                        $qId = is_array($qItem) ? ($qItem['id'] ?? 'q_' . $idx) : 'q_' . $idx;
+                                        $qTitle = is_array($qItem) ? ($qItem['title'] ?? '') : (string) $qItem;
+                                        $qProg = is_array($qItem) ? ($qItem['progress'] ?? 'Belum dimulai') : 'Belum dimulai';
+                                    ?>
+                                    <div class="ds-item" style="flex-direction:column; gap:6px;">
+                                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                                            <input type="checkbox" name="selected_queue[]" value="<?= htmlspecialchars($qId) ?>" style="width:auto; margin:0;">
+                                            <strong><?= htmlspecialchars($qTitle) ?></strong>
+                                        </label>
+                                        <small style="color:var(--text-muted);">Progres saat ini: <strong><?= htmlspecialchars($qProg) ?></strong></small>
+                                    </div>
+                                <?php endforeach; ?>
+                            <?php endif; ?>
+                        </div>
+                        <?php if (!empty($queue)): ?>
+                            <button type="submit" class="btn btn-rose" style="width:100%; margin-bottom:10px;">🗑️ Hapus Antrean yang Dipilih</button>
+                        <?php endif; ?>
                     </form>
+
+                    <?php if (!empty($queue)): ?>
+                        <form method="POST" style="border-top:1px dashed var(--border-soft); padding-top:10px;">
+                            <input type="hidden" name="form_action" value="update_queue_progress">
+                            <label style="font-size:0.82rem;">Perbarui Halaman / Episode di Daftar Nanti</label>
+                            <select name="queue_id" style="margin-bottom:8px;">
+                                <?php foreach ($queue as $idx => $qItem): ?>
+                                    <?php
+                                        $qId = is_array($qItem) ? ($qItem['id'] ?? 'q_' . $idx) : 'q_' . $idx;
+                                        $qTitle = is_array($qItem) ? ($qItem['title'] ?? '') : (string) $qItem;
+                                    ?>
+                                    <option value="<?= htmlspecialchars($qId) ?>"><?= htmlspecialchars($qTitle) ?></option>
+                                <?php endforeach; ?>
+                            </select>
+                            <input type="text" name="progress_value" placeholder="Misal: Hlm. 120 atau Eps. 5" required style="margin-bottom:8px;">
+                            <button type="submit" class="btn btn-soft" style="width:100%;">✏️ Simpan Progres Halaman / Episode</button>
+                        </form>
+                    <?php endif; ?>
                 </div>
             </div>
 
-            <!-- KOLOM KANAN: REKOMENDASI + CATATAN HARIAN -->
+            <!-- KOLOM KANAN -->
             <div>
                 <div class="card">
                     <h2>🌟 Rekomendasi Buat Kamu</h2>
@@ -327,6 +389,7 @@ $recFilter = $_GET['tab'] ?? 'recommended';
                                             <form method="POST" style="margin: 0;">
                                                 <input type="hidden" name="form_action" value="add_up_next">
                                                 <input type="hidden" name="queue_title" value="<?= htmlspecialchars($rec->getTitle()) ?>">
+                                                <input type="hidden" name="queue_progress" value="Belum dimulai">
                                                 <button type="submit" class="btn btn-soft" style="width: 100%;">+ Simpan ke Daftar Nanti</button>
                                             </form>
                                             <a href="<?= htmlspecialchars($googleUrl) ?>" target="_blank" rel="noopener noreferrer" class="btn btn-sky">
@@ -340,32 +403,120 @@ $recFilter = $_GET['tab'] ?? 'recommended';
                     </div>
                 </div>
 
-                <!-- Catatan Harian User -->
+                <!-- Catatan Selesai (Bisa diedit kapan saja & hapus yang dipilih) -->
                 <div class="card">
-                    <h2>📖 Catatan Selesai <?= htmlspecialchars(ucfirst($currentUser)) ?> (<?= count($logs) ?>)</h2>
+                    <h2>📖 Catatan <?= htmlspecialchars(ucfirst($currentUser)) ?> (<?= count($logs) ?>)</h2>
+                    <p style="font-size: 0.82rem; color: var(--text-muted); margin-bottom: 10px;">
+                        Catatan tidak langsung dihapus. Klik <strong>Edit</strong> untuk mengubah isi atau progres halaman/episode, atau centang lalu klik <strong>Hapus yang Dipilih</strong>.
+                    </p>
+
                     <?php if (empty($logs)): ?>
                         <p style="color: var(--text-muted);">Belum ada cerita yang dicatat. Pilih atau ketik judul di sebelah kiri untuk mulai menulis!</p>
                     <?php else: ?>
-                        <?php foreach (array_reverse($logs) as $log): ?>
-                            <?php $logGoogleUrl = "https://www.google.com/search?q=" . urlencode($log['title'] . " " . $log['type']); ?>
-                            <div class="log-entry">
-                                <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
-                                    <div>
-                                        <strong><?= htmlspecialchars($log['title']) ?></strong>
-                                        <small style="color:var(--text-muted);">(<?= htmlspecialchars($log['type']) ?> • <?= htmlspecialchars($log['genre']) ?>)</small>
+                        <form method="POST">
+                            <input type="hidden" name="form_action" value="delete_selected_logs">
+                            <button type="submit" class="btn btn-rose" style="margin-bottom:12px;">🗑️ Hapus Catatan yang Dipilih</button>
+
+                            <?php foreach (array_reverse($logs) as $idx => $log): ?>
+                                <?php
+                                    $logId = $log['id'] ?? ('log_fallback_' . $idx);
+                                    $logTitle = $log['title'] ?? 'Judul';
+                                    $logType = $log['type'] ?? 'Film';
+                                    $logGenre = $log['genre'] ?? 'Slice of Life';
+                                    $logProgress = $log['progress'] ?? 'Selesai';
+                                    $logRating = (float) ($log['rating'] ?? 5.0);
+                                    $logNote = $log['note'] ?? '';
+                                    $logGoogleUrl = "https://www.google.com/search?q=" . urlencode($logTitle . " " . $logType);
+                                ?>
+                                <div class="log-entry">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap;">
+                                        <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin:0;">
+                                            <input type="checkbox" name="selected_logs[]" value="<?= htmlspecialchars($logId) ?>" style="width:auto; margin:0;">
+                                            <strong><?= htmlspecialchars($logTitle) ?></strong>
+                                            <small style="color:var(--text-muted);">(<?= htmlspecialchars($logType) ?> • <?= htmlspecialchars($logGenre) ?>)</small>
+                                            <span class="badge" style="margin:0;">📌 <?= htmlspecialchars($logProgress) ?></span>
+                                        </label>
+                                        <div style="display:flex; align-items:center; gap:8px;">
+                                            <span class="stars"><?= renderStars($logRating) ?></span>
+                                            <a href="?edit_log=<?= urlencode($logId) ?>#edit-form-<?= urlencode($logId) ?>" class="btn btn-soft" style="padding:4px 10px; font-size:0.78rem;">
+                                                ✏️ Edit
+                                            </a>
+                                            <a href="<?= htmlspecialchars($logGoogleUrl) ?>" target="_blank" rel="noopener noreferrer" class="btn btn-sky" style="padding:4px 10px; font-size:0.78rem;">
+                                                🔍 Google
+                                            </a>
+                                        </div>
                                     </div>
-                                    <div style="display:flex; align-items:center; gap:10px;">
-                                        <span class="stars"><?= renderStars((float) $log['rating']) ?></span>
-                                        <a href="<?= htmlspecialchars($logGoogleUrl) ?>" target="_blank" rel="noopener noreferrer" class="btn btn-sky" style="padding:4px 10px; font-size:0.78rem;">
-                                            🔍 Google
-                                        </a>
-                                    </div>
+                                    <p style="font-size: 0.9rem; color: var(--text-muted); margin-top: 6px; margin-left: 24px;">
+                                        “<?= htmlspecialchars($logNote) ?>”
+                                    </p>
                                 </div>
-                                <p style="font-size: 0.9rem; color: var(--text-muted); margin-top: 4px;">
-                                    “<?= htmlspecialchars($log['note']) ?>”
-                                </p>
-                            </div>
-                        <?php endforeach; ?>
+                            <?php endforeach; ?>
+                        </form>
+
+                        <!-- Form Edit Catatan yang Sedang Dipilih -->
+                        <?php if ($editLogId !== ''): ?>
+                            <?php
+                                $targetLog = null;
+                                foreach ($logs as $l) {
+                                    if (($l['id'] ?? '') === $editLogId) {
+                                        $targetLog = $l;
+                                        break;
+                                    }
+                                }
+                            ?>
+                            <?php if ($targetLog): ?>
+                                <div id="edit-form-<?= htmlspecialchars($editLogId) ?>" class="ds-box" style="margin-top:16px; background:#fff9fc;">
+                                    <h3 style="margin-bottom:10px;">✏️ Edit Catatan: <?= htmlspecialchars($targetLog['title']) ?></h3>
+                                    <form method="POST">
+                                        <input type="hidden" name="form_action" value="update_log">
+                                        <input type="hidden" name="log_id" value="<?= htmlspecialchars($targetLog['id']) ?>">
+
+                                        <label>Judul</label>
+                                        <input type="text" name="edit_title" value="<?= htmlspecialchars($targetLog['title']) ?>" required>
+
+                                        <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:10px;">
+                                            <div>
+                                                <label>Jenis</label>
+                                                <select name="edit_type">
+                                                    <?php foreach (['Film', 'Buku', 'Series & Drakor'] as $t): ?>
+                                                        <option value="<?= $t ?>" <?= (($targetLog['type'] ?? '') === $t) ? 'selected' : '' ?>><?= $t ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label>Genre</label>
+                                                <select name="edit_genre">
+                                                    <?php foreach (['Cozy Fantasy', 'Slice of Life', 'Romance', 'Sci-Fi'] as $g): ?>
+                                                        <option value="<?= $g ?>" <?= (($targetLog['genre'] ?? '') === $g) ? 'selected' : '' ?>><?= $g ?></option>
+                                                    <?php endforeach; ?>
+                                                </select>
+                                            </div>
+                                            <div>
+                                                <label>Sampai Halaman / Episode</label>
+                                                <input type="text" name="edit_progress" value="<?= htmlspecialchars($targetLog['progress'] ?? 'Selesai') ?>" placeholder="Misal: Hlm. 200 atau Eps. 12">
+                                            </div>
+                                        </div>
+
+                                        <label>Rating</label>
+                                        <select name="edit_rating">
+                                            <?php foreach (['5.0', '4.5', '4.0', '3.5', '3.0'] as $r): ?>
+                                                <option value="<?= $r ?>" <?= (number_format((float) ($targetLog['rating'] ?? 5.0), 1) === $r) ? 'selected' : '' ?>>
+                                                    <?= $r ?> Bintang
+                                                </option>
+                                            <?php endforeach; ?>
+                                        </select>
+
+                                        <label>Catatan / Kesan</label>
+                                        <textarea name="edit_note" rows="2"><?= htmlspecialchars($targetLog['note'] ?? '') ?></textarea>
+
+                                        <div style="display:flex; gap:10px;">
+                                            <button type="submit" class="btn btn-primary">Simpan Perubahan ✨</button>
+                                            <a href="index.php" class="btn btn-rose">Batal</a>
+                                        </div>
+                                    </form>
+                                </div>
+                            <?php endif; ?>
+                        <?php endif; ?>
                     <?php endif; ?>
                 </div>
             </div>
@@ -375,9 +526,9 @@ $recFilter = $_GET['tab'] ?? 'recommended';
 
 <script>
 const mascotQuotes = [
-    { face: "(づ｡◕‿‿◕｡)づ", text: "Jangan lupa minum air putih sambil baca buku atau nonton ya!" },
-    { face: "(ﾉ´ヮ`)ﾉ*:･ﾟ", text: "Selera ceritamu manis banget deh, Daydreamer!" },
-    { face: "(✿◠‿◠)", text: "Kalau bingung mau pilih yang mana, klik 'Acak Rekomendasi Lain' saja!" },
+    { face: "(づ｡◕‿‿◕｡)づ", text: "Jangan lupa catat sampai halaman atau episode berapa biar gak lupa!" },
+    { face: "(ﾉ´ヮ`)ﾉ*:･ﾟ", text: "Catatanmu gak langsung terhapus kok, bisa diedit kapan aja setelah dilaksanakan." },
+    { face: "(✿◠‿◠)", text: "Kalau mau hapus, centang dulu judul yang mau dihapus ya!" },
     { face: "(つ≧▽≦)つ", text: "Punya judul favorit sendiri? Ketik langsung di kolom Judul Bebas ya!" }
 ];
 
